@@ -14,7 +14,8 @@ CLI tool for macOS to translate/transcribe audio files using LM-Studio and ffmpe
 
 - Python 3.8+
 - ffmpeg (`brew install ffmpeg`)
-- LM-Studio running locally with API enabled
+- **Option 1 (Recommended):** Local Whisper CLI (`pip install openai-whisper`)
+- **Option 2:** LM-Studio running with Whisper model loaded
 
 ## Installation
 
@@ -48,6 +49,11 @@ audio:
 ### Transcribe audio file
 
 ```bash
+# Using local Whisper (default, recommended)
+audio-translate transcribe audio.mp3 --local
+audio-translate transcribe audio.mp3 --local --output transcript.txt
+
+# Using LM-Studio (requires Whisper model loaded)
 audio-translate transcribe audio.mp3
 audio-translate transcribe audio.mp3 --output transcript.txt
 ```
@@ -55,6 +61,11 @@ audio-translate transcribe audio.mp3 --output transcript.txt
 ### Transcribe + Translate
 
 ```bash
+# Using local Whisper for transcription, LM-Studio for translation
+audio-translate translate audio.mp3 --local --to german
+audio-translate translate audio.mp3 --local --to english --output result.txt
+
+# Using LM-Studio for both
 audio-translate translate audio.mp3 --to german
 audio-translate translate audio.mp3 --to english --output result.txt
 ```

@@ -1,13 +1,21 @@
 # Audio Translator Configuration
 
+# Whisper backend: "local" (default) or "lm-studio"
+whisper:
+  # Use local Whisper CLI by default
+  backend: "local"
+  
+  # Local Whisper model (tiny, base, small, medium, large, turbo)
+  model: "small"
+
 lm_studio:
   # LM-Studio API base URL
   base_url: "http://192.168.98.30:1234/v1"
   
-  # Model name (should match loaded model in LM-Studio)
+  # Model name for LM-Studio backend
   # For transcription: use Whisper model
   # For translation: use any chat model
-  model: "whisper-1"
+  model: "mistralai/mistral-small-3.2"
   
   # API request timeout in seconds
   timeout: 300

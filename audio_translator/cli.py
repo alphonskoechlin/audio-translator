@@ -9,6 +9,7 @@ from typing import Optional
 from .config import Config
 from .audio import AudioProcessor
 from .llm import LMStudioClient
+from .whisper_local import LocalWhisperClient
 
 
 def transcribe_command(args):
@@ -29,20 +30,36 @@ def transcribe_command(args):
         output_format=config.get("audio.format")
     )
     
-    llm_client = LMStudioClient(
-        base_url=config.get("lm_studio.base_url"),
-        model=config.get("lm_studio.model"),
-        timeout=config.get("lm_studio.timeout")
-    )
-    
-    # Check LM-Studio health
-    if args.verbose:
-        print(f"Checking LM-Studio at {config.get('lm_studio.base_url')}...", file=sys.stderr)
-    
-    if not llm_client.health_check():
-        print(f"ERROR: Cannot connect to LM-Studio at {config.get('lm_studio.base_url')}", file=sys.stderr)
-        print("Make sure LM-Studio is running and the API is enabled.", file=sys.stderr)
-        sys.exit(1)
+    # Choose backend: local Whisper or LM-Studio
+    if args.local:
+        if args.verbose:
+            print(f"Using local Whisper (model: {args.model or 'small'})...", file=sys.stderr)
+        
+        whisper_client = LocalWhisperClient(
+            model=args.model or "small"
+        )
+        
+        # Check Whisper health
+        if not whisper_client.health_check():
+            print("ERROR: Cannot find Whisper CLI", file=sys.stderr)
+            print("Install with: pip install openai-whisper", file=sys.stderr)
+            sys.exit(1)
+    else:
+        if args.verbose:
+            print(f"Using LM-Studio at {config.get('lm_studio.base_url')}...", file=sys.stderr)
+        
+        llm_client = LMStudioClient(
+            base_url=config.get("lm_studio.base_url"),
+            model=config.get("lm_studio.model"),
+            timeout=config.get("lm_studio.timeout")
+        )
+        
+        # Check LM-Studio health
+        if not llm_client.health_check():
+            print(f"ERROR: Cannot connect to LM-Studio at {config.get('lm_studio.base_url')}", file=sys.stderr)
+            print("Make sure LM-Studio is running and the API is enabled.", file=sys.stderr)
+            print("Or use --local to use local Whisper CLI instead.", file=sys.stderr)
+            sys.exit(1)
     
     # Convert audio
     if args.verbose:
@@ -57,10 +74,16 @@ def transcribe_command(args):
             print("Transcribing...", file=sys.stderr)
         
         # Transcribe
-        transcript = llm_client.transcribe(
-            converted_audio,
-            language=args.language
-        )
+        if args.local:
+            transcript = whisper_client.transcribe(
+                converted_audio,
+                language=args.language
+            )
+        else:
+            transcript = llm_client.transcribe(
+                converted_audio,
+                language=args.language
+            )
         
         # Cleanup temp file
         audio_processor.cleanup(converted_audio)
@@ -99,18 +122,34 @@ def translate_command(args):
         output_format=config.get("audio.format")
     )
     
+    # For translation, we need LM-Studio for the translation step
     llm_client = LMStudioClient(
         base_url=config.get("lm_studio.base_url"),
         model=config.get("lm_studio.model"),
         timeout=config.get("lm_studio.timeout")
     )
     
-    # Check LM-Studio health
+    # Choose transcription backend
+    if args.local:
+        if args.verbose:
+            print(f"Using local Whisper for transcription (model: {args.model or 'small'})...", file=sys.stderr)
+        
+        whisper_client = LocalWhisperClient(model=args.model or "small")
+        
+        if not whisper_client.health_check():
+            print("ERROR: Cannot find Whisper CLI", file=sys.stderr)
+            sys.exit(1)
+    else:
+        if args.verbose:
+            print(f"Using LM-Studio for transcription...", file=sys.stderr)
+    
+    # Check LM-Studio health (needed for translation)
     if args.verbose:
         print(f"Checking LM-Studio at {config.get('lm_studio.base_url')}...", file=sys.stderr)
     
     if not llm_client.health_check():
         print(f"ERROR: Cannot connect to LM-Studio at {config.get('lm_studio.base_url')}", file=sys.stderr)
+        print("LM-Studio is required for translation.", file=sys.stderr)
         sys.exit(1)
     
     try:
@@ -126,10 +165,16 @@ def translate_command(args):
             print("Transcribing...", file=sys.stderr)
         
         # Transcribe
-        transcript = llm_client.transcribe(
-            converted_audio,
-            language=args.language
-        )
+        if args.local:
+            transcript = whisper_client.transcribe(
+                converted_audio,
+                language=args.language
+            )
+        else:
+            transcript = llm_client.transcribe(
+                converted_audio,
+                language=args.language
+            )
         
         # Cleanup temp file
         audio_processor.cleanup(converted_audio)
@@ -212,6 +257,11 @@ Examples:
         "--language",
         help="Source language hint (e.g., en, de, fr)"
     )
+    transcribe_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Use local Whisper CLI instead of LM-Studio"
+    )
     transcribe_parser.set_defaults(func=transcribe_command)
     
     # Translate command
@@ -235,6 +285,11 @@ Examples:
     translate_parser.add_argument(
         "--language",
         help="Source language hint (e.g., en, de, fr)"
+    )
+    translate_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Use local Whisper for transcription (LM-Studio still needed for translation)"
     )
     translate_parser.set_defaults(func=translate_command)
     
