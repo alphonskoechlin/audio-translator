@@ -2,7 +2,7 @@
 
 lm_studio:
   # LM-Studio API base URL
-  base_url: "http://localhost:1234/v1"
+  base_url: "http://192.168.98.30:1234/v1"
   
   # Model name (should match loaded model in LM-Studio)
   # For transcription: use Whisper model
