@@ -1,0 +1,23 @@
+# Audio Translator Configuration
+
+lm_studio:
+  # LM-Studio API base URL
+  base_url: "http://localhost:1234/v1"
+  
+  # Model name (should match loaded model in LM-Studio)
+  # For transcription: use Whisper model
+  # For translation: use any chat model
+  model: "whisper-1"
+  
+  # API request timeout in seconds
+  timeout: 300
+
+audio:
+  # Temporary directory for audio processing
+  temp_dir: "/tmp/audio-translator"
+  
+  # Target sample rate in Hz
+  sample_rate: 16000
+  
+  # Output audio format for conversion
+  format: "wav"

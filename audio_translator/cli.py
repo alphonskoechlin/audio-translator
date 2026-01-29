@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""CLI interface for Audio Translator."""
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Optional
+
+from .config import Config
+from .audio import AudioProcessor
+from .llm import LMStudioClient
+
+
+def transcribe_command(args):
+    """Handle transcribe command."""
+    # Load config
+    config = Config(args.config)
+    
+    # Override with CLI args
+    if args.base_url:
+        config.set("lm_studio.base_url", args.base_url)
+    if args.model:
+        config.set("lm_studio.model", args.model)
+    
+    # Initialize components
+    audio_processor = AudioProcessor(
+        temp_dir=config.get("audio.temp_dir"),
+        sample_rate=config.get("audio.sample_rate"),
+        output_format=config.get("audio.format")
+    )
+    
+    llm_client = LMStudioClient(
+        base_url=config.get("lm_studio.base_url"),
+        model=config.get("lm_studio.model"),
+        timeout=config.get("lm_studio.timeout")
+    )
+    
+    # Check LM-Studio health
+    if args.verbose:
+        print(f"Checking LM-Studio at {config.get('lm_studio.base_url')}...", file=sys.stderr)
+    
+    if not llm_client.health_check():
+        print(f"ERROR: Cannot connect to LM-Studio at {config.get('lm_studio.base_url')}", file=sys.stderr)
+        print("Make sure LM-Studio is running and the API is enabled.", file=sys.stderr)
+        sys.exit(1)
+    
+    # Convert audio
+    if args.verbose:
+        print(f"Converting audio file: {args.audio_file}", file=sys.stderr)
+    
+    try:
+        converted_audio = audio_processor.convert(args.audio_file)
+        
+        if args.verbose:
+            duration = audio_processor.get_duration(converted_audio)
+            print(f"Audio duration: {duration:.1f}s", file=sys.stderr)
+            print("Transcribing...", file=sys.stderr)
+        
+        # Transcribe
+        transcript = llm_client.transcribe(
+            converted_audio,
+            language=args.language
+        )
+        
+        # Cleanup temp file
+        audio_processor.cleanup(converted_audio)
+        
+        # Output result
+        if args.output:
+            with open(args.output, "w") as f:
+                f.write(transcript)
+            if args.verbose:
+                print(f"Transcription saved to: {args.output}", file=sys.stderr)
+        else:
+            print(transcript)
+        
+        return 0
+    
+    except Exception as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+
+def translate_command(args):
+    """Handle translate command (transcribe + translate)."""
+    # Load config
+    config = Config(args.config)
+    
+    # Override with CLI args
+    if args.base_url:
+        config.set("lm_studio.base_url", args.base_url)
+    if args.model:
+        config.set("lm_studio.model", args.model)
+    
+    # Initialize components
+    audio_processor = AudioProcessor(
+        temp_dir=config.get("audio.temp_dir"),
+        sample_rate=config.get("audio.sample_rate"),
+        output_format=config.get("audio.format")
+    )
+    
+    llm_client = LMStudioClient(
+        base_url=config.get("lm_studio.base_url"),
+        model=config.get("lm_studio.model"),
+        timeout=config.get("lm_studio.timeout")
+    )
+    
+    # Check LM-Studio health
+    if args.verbose:
+        print(f"Checking LM-Studio at {config.get('lm_studio.base_url')}...", file=sys.stderr)
+    
+    if not llm_client.health_check():
+        print(f"ERROR: Cannot connect to LM-Studio at {config.get('lm_studio.base_url')}", file=sys.stderr)
+        sys.exit(1)
+    
+    try:
+        # Convert audio
+        if args.verbose:
+            print(f"Converting audio file: {args.audio_file}", file=sys.stderr)
+        
+        converted_audio = audio_processor.convert(args.audio_file)
+        
+        if args.verbose:
+            duration = audio_processor.get_duration(converted_audio)
+            print(f"Audio duration: {duration:.1f}s", file=sys.stderr)
+            print("Transcribing...", file=sys.stderr)
+        
+        # Transcribe
+        transcript = llm_client.transcribe(
+            converted_audio,
+            language=args.language
+        )
+        
+        # Cleanup temp file
+        audio_processor.cleanup(converted_audio)
+        
+        if args.verbose:
+            print(f"Translating to {args.to}...", file=sys.stderr)
+        
+        # Translate
+        translation = llm_client.translate(
+            transcript,
+            target_language=args.to,
+            source_language=args.language
+        )
+        
+        # Output result
+        if args.output:
+            with open(args.output, "w") as f:
+                f.write(translation)
+            if args.verbose:
+                print(f"Translation saved to: {args.output}", file=sys.stderr)
+        else:
+            print(translation)
+        
+        return 0
+    
+    except Exception as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+
+def main():
+    """Main CLI entry point."""
+    parser = argparse.ArgumentParser(
+        description="Audio Translator - Transcribe and translate audio using LM-Studio",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  %(prog)s transcribe audio.mp3
+  %(prog)s transcribe audio.mp3 --output transcript.txt
+  %(prog)s translate audio.wav --to german --output result.txt
+  %(prog)s translate podcast.m4a --language en --to french
+        """
+    )
+    
+    parser.add_argument(
+        "--config",
+        default="config.yaml",
+        help="Path to config file (default: config.yaml)"
+    )
+    parser.add_argument(
+        "--base-url",
+        help="Override LM-Studio API base URL"
+    )
+    parser.add_argument(
+        "--model",
+        help="Override model name"
+    )
+    parser.add_argument(
+        "--verbose", "-v",
+        action="store_true",
+        help="Show detailed logs"
+    )
+    
+    subparsers = parser.add_subparsers(dest="command", help="Commands")
+    
+    # Transcribe command
+    transcribe_parser = subparsers.add_parser(
+        "transcribe",
+        help="Transcribe audio to text"
+    )
+    transcribe_parser.add_argument(
+        "audio_file",
+        help="Path to audio file"
+    )
+    transcribe_parser.add_argument(
+        "--output", "-o",
+        help="Output file (default: stdout)"
+    )
+    transcribe_parser.add_argument(
+        "--language",
+        help="Source language hint (e.g., en, de, fr)"
+    )
+    transcribe_parser.set_defaults(func=transcribe_command)
+    
+    # Translate command
+    translate_parser = subparsers.add_parser(
+        "translate",
+        help="Transcribe and translate audio"
+    )
+    translate_parser.add_argument(
+        "audio_file",
+        help="Path to audio file"
+    )
+    translate_parser.add_argument(
+        "--to",
+        required=True,
+        help="Target language (e.g., german, english, french)"
+    )
+    translate_parser.add_argument(
+        "--output", "-o",
+        help="Output file (default: stdout)"
+    )
+    translate_parser.add_argument(
+        "--language",
+        help="Source language hint (e.g., en, de, fr)"
+    )
+    translate_parser.set_defaults(func=translate_command)
+    
+    args = parser.parse_args()
+    
+    if not args.command:
+        parser.print_help()
+        sys.exit(1)
+    
+    sys.exit(args.func(args))
+
+
+if __name__ == "__main__":
+    main()
