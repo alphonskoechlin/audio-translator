@@ -10,6 +10,7 @@ from .config import Config
 from .audio import AudioProcessor
 from .llm import LMStudioClient
 from .whisper_local import LocalWhisperClient
+from .youtube import YouTubeDownloader
 
 
 def transcribe_command(args):
@@ -29,6 +30,34 @@ def transcribe_command(args):
         sample_rate=config.get("audio.sample_rate"),
         output_format=config.get("audio.format")
     )
+    
+    # Check if input is YouTube URL/ID
+    audio_file = args.audio_file
+    temp_download = None
+    
+    if args.audio_file.startswith("http") or (len(args.audio_file) == 11 and "/" not in args.audio_file):
+        # Looks like YouTube URL or ID
+        if args.verbose:
+            print(f"Downloading from YouTube...", file=sys.stderr)
+        
+        yt_downloader = YouTubeDownloader(temp_dir=config.get("audio.temp_dir"))
+        
+        try:
+            video_info = yt_downloader.get_video_info(args.audio_file)
+            if args.verbose:
+                print(f"Video: {video_info['title']} ({video_info['duration']}s)", file=sys.stderr)
+            
+            audio_only = not args.download_video
+            temp_download = yt_downloader.download(
+                args.audio_file,
+                audio_only=audio_only
+            )
+            audio_file = temp_download
+            if args.verbose:
+                print(f"Downloaded to: {audio_file}", file=sys.stderr)
+        except Exception as e:
+            print(f"ERROR: Failed to download from YouTube: {e}", file=sys.stderr)
+            sys.exit(1)
     
     # Choose backend: local Whisper or LM-Studio
     if args.local:
@@ -66,7 +95,7 @@ def transcribe_command(args):
         print(f"Converting audio file: {args.audio_file}", file=sys.stderr)
     
     try:
-        converted_audio = audio_processor.convert(args.audio_file)
+        converted_audio = audio_processor.convert(audio_file)
         
         if args.verbose:
             duration = audio_processor.get_duration(converted_audio)
@@ -88,6 +117,10 @@ def transcribe_command(args):
         # Cleanup temp file
         audio_processor.cleanup(converted_audio)
         
+        # Cleanup YouTube download if applicable
+        if temp_download:
+            audio_processor.cleanup(temp_download)
+        
         # Output result
         if args.output:
             with open(args.output, "w") as f:
@@ -101,6 +134,9 @@ def transcribe_command(args):
     
     except Exception as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        # Cleanup on error
+        if temp_download:
+            audio_processor.cleanup(temp_download)
         return 1
 
 
@@ -121,6 +157,34 @@ def translate_command(args):
         sample_rate=config.get("audio.sample_rate"),
         output_format=config.get("audio.format")
     )
+    
+    # Check if input is YouTube URL/ID
+    audio_file = args.audio_file
+    temp_download = None
+    
+    if args.audio_file.startswith("http") or (len(args.audio_file) == 11 and "/" not in args.audio_file):
+        # Looks like YouTube URL or ID
+        if args.verbose:
+            print(f"Downloading from YouTube...", file=sys.stderr)
+        
+        yt_downloader = YouTubeDownloader(temp_dir=config.get("audio.temp_dir"))
+        
+        try:
+            video_info = yt_downloader.get_video_info(args.audio_file)
+            if args.verbose:
+                print(f"Video: {video_info['title']} ({video_info['duration']}s)", file=sys.stderr)
+            
+            audio_only = not args.download_video
+            temp_download = yt_downloader.download(
+                args.audio_file,
+                audio_only=audio_only
+            )
+            audio_file = temp_download
+            if args.verbose:
+                print(f"Downloaded to: {audio_file}", file=sys.stderr)
+        except Exception as e:
+            print(f"ERROR: Failed to download from YouTube: {e}", file=sys.stderr)
+            sys.exit(1)
     
     # For translation, we need LM-Studio for the translation step
     llm_client = LMStudioClient(
@@ -155,9 +219,9 @@ def translate_command(args):
     try:
         # Convert audio
         if args.verbose:
-            print(f"Converting audio file: {args.audio_file}", file=sys.stderr)
+            print(f"Converting audio file: {audio_file}", file=sys.stderr)
         
-        converted_audio = audio_processor.convert(args.audio_file)
+        converted_audio = audio_processor.convert(audio_file)
         
         if args.verbose:
             duration = audio_processor.get_duration(converted_audio)
@@ -202,20 +266,27 @@ def translate_command(args):
     
     except Exception as e:
         print(f"ERROR: {e}", file=sys.stderr)
+        # Cleanup on error
+        if temp_download:
+            audio_processor.cleanup(temp_download)
         return 1
 
 
 def main():
     """Main CLI entry point."""
     parser = argparse.ArgumentParser(
-        description="Audio Translator - Transcribe and translate audio using LM-Studio",
+        description="Audio Translator - Transcribe and translate audio (local files or YouTube) using LM-Studio/Whisper",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   %(prog)s transcribe audio.mp3
-  %(prog)s transcribe audio.mp3 --output transcript.txt
+  %(prog)s transcribe audio.mp3 --output transcript.txt --local
+  %(prog)s transcribe https://youtu.be/TtBzk06RoS0 --local --output transcript.txt
+  %(prog)s transcribe TtBzk06RoS0 --local --output transcript.txt
+  %(prog)s transcribe https://youtu.be/video-id --download-video
   %(prog)s translate audio.wav --to german --output result.txt
   %(prog)s translate podcast.m4a --language en --to french
+  %(prog)s translate https://youtu.be/video-id --local --to german --output result.txt
         """
     )
     
@@ -247,7 +318,7 @@ Examples:
     )
     transcribe_parser.add_argument(
         "audio_file",
-        help="Path to audio file"
+        help="Path to audio file, YouTube URL, or YouTube video ID"
     )
     transcribe_parser.add_argument(
         "--output", "-o",
@@ -262,6 +333,11 @@ Examples:
         action="store_true",
         help="Use local Whisper CLI instead of LM-Studio"
     )
+    transcribe_parser.add_argument(
+        "--download-video",
+        action="store_true",
+        help="For YouTube inputs: download full video instead of audio only"
+    )
     transcribe_parser.set_defaults(func=transcribe_command)
     
     # Translate command
@@ -271,7 +347,7 @@ Examples:
     )
     translate_parser.add_argument(
         "audio_file",
-        help="Path to audio file"
+        help="Path to audio file, YouTube URL, or YouTube video ID"
     )
     translate_parser.add_argument(
         "--to",
@@ -290,6 +366,11 @@ Examples:
         "--local",
         action="store_true",
         help="Use local Whisper for transcription (LM-Studio still needed for translation)"
+    )
+    translate_parser.add_argument(
+        "--download-video",
+        action="store_true",
+        help="For YouTube inputs: download full video instead of audio only"
     )
     translate_parser.set_defaults(func=translate_command)
     
